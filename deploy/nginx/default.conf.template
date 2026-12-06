@@ -1,0 +1,65 @@
+# 由官方 Nginx 镜像在启动时替换 BACKEND_HOST、BACKEND_PORT。
+# 保留 Rainbond HTTPS 网关传入的协议，避免后端误判为 HTTP。
+map $http_x_forwarded_proto $forwarded_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
+server {
+    listen 80 default_server;
+    server_name _;
+    server_tokens off;
+
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 20m;
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    gzip_static on;
+
+    # 仅检查前端容器是否正常，不依赖后端服务的可用性。
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /prod-api {
+        return 308 /prod-api/$is_args$args;
+    }
+
+    # 末尾的 / 会移除 /prod-api/ 前缀：
+    # /prod-api/captchaImage -> 后端 /captchaImage，查询参数保持不变。
+    location ^~ /prod-api/ {
+        proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT}/;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+
+    # 入口每次重新获取，避免发布后继续引用旧版本资源。
+    location = /index.html {
+        add_header Cache-Control "no-store" always;
+    }
+
+    # Vite 在 static 下输出带内容哈希的资源，可以长期缓存。
+    # 缺失资源返回 404，不能回退成 HTML。
+    location ^~ /static/ {
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # Vue Router history 模式：直接访问或刷新子页面时返回入口。
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

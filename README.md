@@ -30,6 +30,10 @@ RuoYi-Vue 前端项目的三个主要演进版本，方便你直观对比其技�
 | **核心特点**  | 1. 技术栈经典稳定<br>2. 社区资料丰富<br>3. 当前维护重心已转移 | 1. 现代前端技术栈<br>2. 开发体验与性能更优<br>3. 官方主推的活跃版本 | 1. 类型加持，减少沟通成本<br>2. 开发时有提示，效率更高<br>3. 多人协作企业级开发项目 |
 | **仓库地址**  | [RuoYi-Vue2](https://gitcode.com/yangzongzhuan/RuoYi-Vue2) | [RuoYi-Vue3](https://gitcode.com/yangzongzhuan/RuoYi-Vue3) | [RuoYi-Vue3-TypeScript](https://gitcode.com/yangzongzhuan/RuoYi-Vue3/tree/typescript) |
 
+## 生产部署
+
+Rainbond 部署、Nginx 接口代理，以及多个前端的独立域名与组件部署，请参阅 [生产部署说明](deploy/README.md)。
+
 ## 前端运行
 
 ```bash
