@@ -1,0 +1,24 @@
+---
+# Rainbond 应用配置文件
+kind: rainbond
+apiVersion: v1
+
+# 组件构建配置
+build:
+  # 使用 Dockerfile 构建
+  buildpacks: []
+  dockerfiled_path: ./Dockerfile
+
+# 运行时配置
+runtime:
+  ports:
+    - port: 80
+      protocol: http
+      is_outer_service: true
+
+# 环境变量
+env:
+  - name: BACKEND_HOST
+    value: "127.0.0.1"
+  - name: BACKEND_PORT
+    value: "8080"
