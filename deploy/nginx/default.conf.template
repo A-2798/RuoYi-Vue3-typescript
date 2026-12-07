@@ -1,64 +1,106 @@
-# 由官方 Nginx 镜像在启动时替换 BACKEND_HOST、BACKEND_PORT。
-# 保留 Rainbond HTTPS 网关传入的协议，避免后端误判为 HTTP。
+# 这是 Nginx 配置模板；官方 Nginx 镜像启动时会把 BACKEND_HOST、BACKEND_PORT
+# 替换成容器环境变量里的真实后端地址，然后再启动 Nginx。
+# Rainbond 的 HTTPS 通常在网关处结束，下面要把原来的 HTTPS 信息继续告诉后端，
+# 否则后端可能会误以为用户是用 HTTP 访问的。
+# map 的作用是：根据请求头的值，生成一个新的 Nginx 变量 $forwarded_proto。
 map $http_x_forwarded_proto $forwarded_proto {
+    # 如果网关传来了 X-Forwarded-Proto，就沿用它（通常是 https）。
     default $http_x_forwarded_proto;
+    # 如果没有这个请求头，就使用当前 Nginx 看到的协议（容器内通常是 http）。
     ""      $scheme;
 }
 
+# 一个完整的站点配置块，下面的规则都用于处理前端容器收到的请求。
 server {
+    # 监听容器的 80 端口，并把它设为默认站点。
     listen 80 default_server;
+    # _ 不是实际域名，表示没有匹配到其他域名时也由这个站点接收请求。
     server_name _;
+    # 响应头里不显示 Nginx 的具体版本号，减少暴露软件信息。
     server_tokens off;
 
+    # 前端打包后的文件放在这个目录下，/static、index.html 都从这里找。
     root /usr/share/nginx/html;
+    # 访问目录时默认寻找 index.html。
     index index.html;
+    # 单次请求体最多 20 MB，上传文件太大时 Nginx 会直接拒绝。
     client_max_body_size 20m;
 
+    # 对支持压缩的客户端开启 gzip，减少传输体积。
     gzip on;
+    # 告诉缓存系统：响应是否压缩取决于客户端的 Accept-Encoding。
     gzip_vary on;
+    # 小于 1024 字节的响应不压缩，避免压缩本身反而浪费资源。
     gzip_min_length 1024;
+    # 只对这些常见的文本/矢量文件类型进行 gzip 压缩。
     gzip_types text/css application/javascript application/json image/svg+xml;
+    # 如果构建时生成了同名 .gz 文件，优先直接发送它，不再临时压缩。
     gzip_static on;
 
     # 仅检查前端容器是否正常，不依赖后端服务的可用性。
+    # = 表示只有路径完全等于 /healthz 时才进入这里。
     location = /healthz {
+        # 健康检查访问量大时不记录日志，减少无用日志。
         access_log off;
+        # 把返回内容类型设为普通文本，而不是 HTML。
         default_type text/plain;
+        # 直接返回 HTTP 200 和 ok，不经过文件系统，也不访问后端。
         return 200 "ok\n";
     }
 
+    # 单独处理没有末尾斜杠的 /prod-api，统一跳转到带斜杠的写法。
     location = /prod-api {
+        # 308 会保留原请求方法；$is_args$args 让查询参数原样保留。
+        # 例如 /prod-api?a=1 会跳到 /prod-api/?a=1。
         return 308 /prod-api/$is_args$args;
     }
 
     # 末尾的 / 会移除 /prod-api/ 前缀：
     # /prod-api/captchaImage -> 后端 /captchaImage，查询参数保持不变。
+    # ^~ 表示优先使用这个前缀规则，不再继续尝试其他正则 location。
     location ^~ /prod-api/ {
+        # 把请求转发给后端；proxy_pass 末尾的 / 会去掉 /prod-api/ 前缀。
+        # 容器启动后，这一行例如会变成 proxy_pass http://127.0.0.1:8080/;
         proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT}/;
+        # 使用 HTTP/1.1 与后端通信，支持连接复用等能力。
         proxy_http_version 1.1;
+        # 清掉 Connection 请求头，避免把客户端的连接控制信息错误传给后端。
         proxy_set_header Connection "";
+        # 把浏览器原本访问的 Host 传给后端。
         proxy_set_header Host $http_host;
+        # 把客户端 IP 传给后端；后端可用它记录访问来源。
         proxy_set_header X-Real-IP $remote_addr;
+        # 把当前客户端 IP 接到已有的代理 IP 链后面，保留完整转发链。
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # 告诉后端用户最初使用的是 http 还是 https。
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        # 连接后端最多等 10 秒；连不上就返回网关错误。
         proxy_connect_timeout 10s;
+        # 后端两次返回数据之间最多等待 120 秒，适合较慢的接口。
         proxy_read_timeout 120s;
+        # 向后端发送请求数据时，两次发送之间最多等待 120 秒。
         proxy_send_timeout 120s;
     }
 
     # 入口每次重新获取，避免发布后继续引用旧版本资源。
+    # = 表示只匹配 index.html 这个路径（查询参数不影响匹配）。
     location = /index.html {
+        # 禁止浏览器和中间缓存长期保存入口 HTML；always 表示错误响应也加此头。
         add_header Cache-Control "no-store" always;
     }
 
     # Vite 在 static 下输出带内容哈希的资源，可以长期缓存。
     # 缺失资源返回 404，不能回退成 HTML。
+    # ^~ 表示 /static/ 下的请求优先走这里。
     location ^~ /static/ {
+        # 只有磁盘上确实存在的文件才返回；找不到就返回 404。
         try_files $uri =404;
+        # 哈希文件内容不会变，可以缓存一年；immutable 表示无需重复确认。
         add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
     # Vue Router history 模式：直接访问或刷新子页面时返回入口。
+    # 先找真实文件，再找真实目录，最后把类似 /login 的前端路由交给 Vue。
     location / {
         try_files $uri $uri/ /index.html;
     }
