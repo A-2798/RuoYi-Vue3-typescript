@@ -35,8 +35,12 @@ RUN chmod +x /docker-entrypoint.sh
 # 只把第一阶段产出的 dist 文件复制到 Nginx 的网站根目录。
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 
+# 复制 Rainbond 启动脚本，Rainbond 会优先查找并执行这个脚本
+COPY deploy/nginx/start.sh /app/start.sh
+RUN chmod +x /app/start.sh
+
 # 声明容器提供 80 端口；真正映射到宿主机或平台端口由部署平台决定。
 EXPOSE 80
 
 # 使用启动脚本来处理环境变量替换和启动 Nginx。
-ENTRYPOINT ["/docker-entrypoint.sh"]
+CMD ["/app/start.sh"]
